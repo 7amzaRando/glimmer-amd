@@ -1,0 +1,48 @@
+name: glimmer-amd Windows Vulkan
+
+on:
+  push:
+    branches: [glimmer-amd]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      VULKAN_VERSION: 1.4.357.0
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          curl.exe -o $env:RUNNER_TEMP/VulkanSDK-Installer.exe -L "https://sdk.lunarg.com/sdk/download/${env:VULKAN_VERSION}/windows/vulkansdk-windows-X64-${env:VULKAN_VERSION}.exe"
+          & "$env:RUNNER_TEMP\VulkanSDK-Installer.exe" --accept-licenses --default-answer --confirm-command install
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=C:\VulkanSDK\${env:VULKAN_VERSION}"
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64 `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DGGML_VULKAN=ON `
+            -DGGML_NATIVE=OFF `
+            -DLLAMA_CURL=OFF `
+            -DLLAMA_BUILD_SERVER=ON
+
+      - name: Build llama-server and llama-bench
+        shell: pwsh
+        run: cmake --build build --config Release -j $env:NUMBER_OF_PROCESSORS --target llama-server llama-bench
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build\bin\Release\* dist\ -Recurse
+          Copy-Item README-FORK.md dist\ -ErrorAction SilentlyContinue
+          Compress-Archive -Path dist\* -DestinationPath glimmer-amd-windows-vulkan-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glimmer-amd-windows-vulkan-x64
+          path: glimmer-amd-windows-vulkan-x64.zip
