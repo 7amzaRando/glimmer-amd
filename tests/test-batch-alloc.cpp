@@ -1287,6 +1287,54 @@ static void test_mtp_embd_width(testing & t) {
     });
 }
 
+static void test_tree_parent(testing & t) {
+    llama_vocab vocab;
+
+    t.test("valid_tree_remapped_to_ubatch", [&](testing & t) {
+        batch_builder bb;
+        bb.add(0, {1}, false);          // non-tree prefix, other sequence
+        const int32_t root = bb.add(10, {0}, true);
+        const int32_t a    = bb.add(11, {0}, true);
+        const int32_t b    = bb.add(11, {0}, true); // sibling of a, same pos
+        const int32_t a1   = bb.add(12, {0}, true);
+        GGML_ASSERT(bb.b.set_tree_parent(root, -1));
+        GGML_ASSERT(bb.b.set_tree_parent(a, root));
+        GGML_ASSERT(bb.b.set_tree_parent(b, root));
+        GGML_ASSERT(bb.b.set_tree_parent(a1, a));
+
+        llama_batch_allocr ba(1);
+        t.assert_true(ba.init(bb.b, vocab, false));
+        llama_ubatch ub = ba.split_simple(16);
+        t.assert_equal(5u, ub.n_tokens);
+        t.assert_true(ub.tree_parent != nullptr);
+        t.assert_equal(-2, ub.tree_parent[0]);
+        t.assert_equal(-1, ub.tree_parent[1]);
+        t.assert_equal(1,  ub.tree_parent[2]);
+        t.assert_equal(1,  ub.tree_parent[3]);
+        t.assert_equal(2,  ub.tree_parent[4]);
+    });
+
+    t.test("rejects_two_roots", [&](testing & t) {
+        batch_builder bb;
+        const int32_t r0 = bb.add(10, {0}, true);
+        const int32_t r1 = bb.add(10, {0}, true);
+        GGML_ASSERT(bb.b.set_tree_parent(r0, -1));
+        GGML_ASSERT(bb.b.set_tree_parent(r1, -1));
+        llama_batch_allocr ba(1);
+        t.assert_true(!ba.init(bb.b, vocab, false));
+    });
+
+    t.test("rejects_bad_pos", [&](testing & t) {
+        batch_builder bb;
+        const int32_t root = bb.add(10, {0}, true);
+        const int32_t a    = bb.add(12, {0}, true); // must be parent pos + 1
+        GGML_ASSERT(bb.b.set_tree_parent(root, -1));
+        GGML_ASSERT(bb.b.set_tree_parent(a, root));
+        llama_batch_allocr ba(1);
+        t.assert_true(!ba.init(bb.b, vocab, false));
+    });
+}
+
 int main(int argc, char ** argv) {
     testing t;
 
@@ -1311,6 +1359,7 @@ int main(int argc, char ** argv) {
     t.test("keep_tail",      test_keep_tail);
     t.test("mrope",          test_mrope);
     t.test("mtp_embd_width", test_mtp_embd_width);
+    t.test("tree_parent",    test_tree_parent);
 
     return t.summary();
 }

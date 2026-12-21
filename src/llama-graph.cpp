@@ -705,8 +705,20 @@ void llm_graph_input_attn_no_cache::set_input(const llama_ubatch * ubatch) {
                     continue;
                 }
 
-                // mask future tokens
-                if (causal && p0 > p1) {
+                // draft tree: batch-internal visibility is ancestor relation
+                if (ubatch->tree_parent && ubatch->tree_parent[i1] != -2 && ubatch->tree_parent[i0] != -2) {
+                    bool visible = false;
+                    for (int32_t v = i1; v >= 0; v = ubatch->tree_parent[v]) {
+                        if (v == i0) {
+                            visible = true;
+                            break;
+                        }
+                    }
+                    if (!visible) {
+                        continue;
+                    }
+                } else if (causal && p0 > p1) {
+                    // mask future tokens
                     continue;
                 }
 

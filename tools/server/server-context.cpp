@@ -163,6 +163,7 @@ struct server_batch {
         int32_t span = 0;
         int32_t span_type = 0;
         int32_t attn_scope = 0;
+        int32_t tree_parent = -2; // relative to server_batch, -1 root, -2 not in tree
         int32_t i_embd = -1; // row in embd, -1 if this is a token
     };
     std::vector<token> tokens;
@@ -273,6 +274,8 @@ struct server_batch {
             view.tokens.back().span       = t.span;
             view.tokens.back().span_type  = t.span_type;
             view.tokens.back().attn_scope = t.attn_scope;
+            // tree parent relative to the rendered view; tree must not be split
+            view.tokens.back().tree_parent = t.tree_parent < 0 ? t.tree_parent : t.tree_parent - off;
         }
     }
 };

@@ -51,6 +51,9 @@ struct llama_kv_cell_ext {
     // use case: n-gram embeddings hash
     llama_token tok = LLAMA_TOKEN_NULL;
 
+    // draft-tree node index within its ubatch, -1 if not a tree cell (glimmer-amd)
+    int32_t tree_node = -1;
+
     // return true if the current 2D spatial position is greater than other
     bool is_2d_gt(llama_pos ox, llama_pos oy) const {
         return (y > oy) || (y == oy && x > ox);

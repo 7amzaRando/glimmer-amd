@@ -142,6 +142,10 @@ struct llama_memory_i {
     virtual void clear(bool data) = 0;
 
     virtual bool seq_rm  (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1) = 0;
+
+    // draft-tree commit (glimmer-amd): remove cells of seq_id with pos >= p0 whose
+    // tree node is not in keep_nodes[0..n_keep). Returns false if unsupported.
+    virtual bool seq_tree_prune(llama_seq_id, llama_pos, const int32_t *, int32_t) { return false; }
     virtual void seq_cp  (llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) = 0;
     virtual void seq_keep(llama_seq_id seq_id) = 0;
     virtual void seq_add (llama_seq_id seq_id,                              llama_pos p0, llama_pos p1, llama_pos shift) = 0;

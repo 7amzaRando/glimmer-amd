@@ -812,6 +812,16 @@ extern "C" {
                  llama_pos p0,
                  llama_pos p1);
 
+    // Draft-tree commit: remove tree cells of the sequence at positions >= p0
+    // except the kept tree node indices (accepted path incl. root).
+    // Returns false if the memory does not support tree pruning.
+    LLAMA_API bool llama_memory_seq_tree_prune(
+            llama_memory_t mem,
+              llama_seq_id seq_id,
+                 llama_pos p0,
+           const int32_t * keep_nodes,
+                 int32_t n_keep);
+
     // Copy all tokens that belong to the specified sequence to another sequence
     // p0 < 0 : [0,  p1]
     // p1 < 0 : [p0, inf)

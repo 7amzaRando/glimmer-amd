@@ -1,4 +1,4 @@
-# glimmer-amd-fork (phase 2a)
+# glimmer-amd-fork (phase 2b core)
 
 Cherry-pick fork of upstream `ggml-org/llama.cpp` for Muse Glimmer 1.5 30B on
 RX 7600 XT 16GB (RDNA3, Windows, Vulkan), 128K context, zero RAM offload.
@@ -27,21 +27,26 @@ Missing upstream, implemented in this fork:
    `<|start|>assistant to=user<|message|>` (enable_thinking=false), that header is
    reported as the generation prompt instead of re-adding a thinking channel.
 
-3. **Draft-tree foundation (phase 2a)** — `common/spec-tree.{h,cpp}`: tree
-   structure, best-first builder from DFlash2 candidate rows, ancestor
-   visibility mask, greedy + rejection acceptance walks (unit-tested,
-   `tests/test-spec-tree.cpp`). Flag `--spec-draft-tree-n` (default 0 = off).
-   **Not yet wired into verification**: no tree batch reaches the target model;
-   server warns and uses linear drafts if the flag is set. Design + remaining
-   plumbing (tree_parent through batch/ubatch/mask/KV commit):
-   `docs/spec-tree-design.md`.
+3. **Draft-tree (phase 2a+2b core)** — `common/spec-tree.{h,cpp}` builder /
+   ancestor mask / acceptance walks, plus plumbing: `tree_parent` through
+   batch_ext -> allocr (validated: one root, parent<child, same seq,
+   pos=parent+1) -> ubatch (remapped, tree must fit one ubatch) -> KV cells
+   (`ext.tree_node`) -> ancestor visibility in `set_input_attn_mask` (SWA by
+   position difference; pre-root cells use normal causal rules) and in the
+   no-cache graph mask. KV commit: `llama_memory_seq_tree_prune()` removes
+   non-accepted-path tree cells (delegated through iswa). Transport through
+   common_batch and server_batch is in place. Flag `--spec-draft-tree-n`
+   (default 0 = off).
+   **Not yet enabled in server**: construction/acceptance wiring in the
+   speculative loop is still pending (draft candidate rows + prompt/rollback
+   accounting); server warns and uses linear drafts if the flag is set.
+   Correctness gate: greedy tree == greedy linear. Host-side simulation test
+   passes (`tests/test-spec-tree.cpp`); on-model gate still required before
+   enabling. Design: `docs/spec-tree-design.md`.
 
 Deferred, with reasons:
-- **Draft-tree verification plumbing (phase 2b)**: upstream batch/KV/graph have
-  no tree-mask support; needs tree_parent field, ancestor mask in
-  set_input_attn_mask, and KV commit of the accepted path only. Biggest
-  remaining decode lever; correctness gate is greedy tree output token-matching
-  greedy linear output.
+- **Server tree wiring**: see above. Also DFlash deferred by user until more
+  optimization (VRAM 14,412MB used, ~1.6GB headroom, browser open).
 - **Spec-busy gating / concurrency plumbing**: multi-stream only; irrelevant single-stream.
 - **In-graph top-k gating**: upstream Vulkan already has top-k pipelines; the fork's
   gain was avoiding logits D2H at N>=64 streams. Minor single-stream.
@@ -55,7 +60,11 @@ SWA KV: ~0.10 GiB f16, ~0.05 q8_0.
 
 Option A — IQ3_M, no drafter, hybrid KV:
   weights 11.94 + KV (q4_1 global 0.61 + q8_0 SWA 0.05) + buffers ~0.6 + desktop 2.0
-  = ~15.2 GiB. Fits with browser open. Est. decode 14-17 tok/s plain.
+  = ~15.2 GiB. Fits with browser open.
+  MEASURED (build 4ff7d9c, RX 7600 XT): tg128 17.57 tok/s, pp512 384.40;
+  depth 131072 q4_1 KV tg 15.04, pp 132.72; server 128K hybrid KV chat
+  decode 16.8, prefill 149; VRAM 14,412MB with browser open.
+  LM Studio baseline ~7 tok/s (its config was the bottleneck).
 
 Option B — IQ2_M + DFlash drafter (Q4_0, 1.46 GiB):
   weights 9.17 + drafter 1.46 + KV q8_0 ~0.91 + buffers ~0.6 + desktop 2.0
@@ -135,3 +144,45 @@ Task Manager dedicated GPU ~expected, shared near zero. Send back pp/tg numbers.
 CPU-only compile-check in Linux VM: see build log summary in handoff report.
 NOT verified: Vulkan backend, RDNA3 kernels, Windows/MSVC build, q4_1 KV flash-attention
 path on Vulkan, DFlash acceptance, actual tok/s. All require Zed's machine.
+
+
+## Vulkan decode gap audit (17.57 vs ~24 tok/s bandwidth ceiling)
+
+Ceiling: 288 GB/s / 11.93 GiB weights = ~24 tok/s if purely bandwidth-bound
+and every weight byte read once per token. Measured 17.57 = 73% of ceiling.
+Code-level findings (no speculative kernel rewrites without A/B evidence):
+- IQ3_S mat-vec pipeline: `mul_mat_vec_iq3_s.comp`, TPB=8 invocations per
+  superblock, grid LUT via shared memory (`init_iq_shmem`), 8 branchy sign
+  ternaries per 8 weights, B vec4 loads repeated per row (NUM_ROWS=4 on
+  RDNA3: rm_iq = 2*rm_kq = 4, ggml-vulkan.cpp pipeline creation; only GCN
+  gets rm_kq=4). Subgroup forced to reported size 64
+  (subgroup_size16 = max(subgroup_size,16)); RDNA3 native wave32 not tried.
+- Non-matvec overhead per token: 52 layers of norms/attention/softmax,
+  KV reads at depth, logits (202K vocab) + sampler, graph submit. At 17.57
+  tok/s the token budget is 57ms; weights alone at full BW = 42ms.
+- Env-gated A/B experiments added (defaults unchanged):
+  `GGML_VK_IQ_ROWS=1|2|4|8` rows per IQ mat-vec workgroup;
+  `GGML_VK_FORCE_SUBGROUP16=16|32|64` subgroup size for IQ/K-quant mat-vec
+  (only if device subgroup_size_control allows). Bench each vs baseline.
+- Next evidence needed: per-op timing (GGML_VK_PERF_LOGGER / profiler) on
+  the 7600 XT before touching shader math.
+
+## Prefill / agentic (opencode) settings audit
+
+Defaults already good: prompt caching on (`cache_prompt=true`), RAM prompt
+cache 8192 MiB (`--cache-ram`), 32 ctx checkpoints/slot, checkpoint spacing
+8192. Repeated opencode prefixes should hit slot prompt cache; idle-slot
+caching on by default. Recommendations:
+- Keep `-np 1` (single slot = full 128K for one session, no KV split).
+- Try `-b 4096 -ub 1024` (default 2048/512) for prefill; watch VRAM
+  (compute buffers grow) and pp512/pp at depth. Revert if shared GPU > 0.
+- `--cache-reuse 256` may help when opencode edits mid-prompt (KV shifting);
+  off by default (n_cache_reuse=0). A/B with a real session.
+- Do NOT use --swa-full (allocates full SWA KV, wastes ~1.5 GiB).
+- Recommended launch = Option A command + `-b 4096 -ub 1024` after A/B.
+
+## Verification status (updated)
+
+Measured on Zed's PC: see Option A numbers above (build 4ff7d9c).
+Phase 2b core + Vulkan env knobs: CPU compile-check + unit tests in VM only;
+NOT verified on Vulkan/RDNA3/Windows until CI artifact + bench on card.

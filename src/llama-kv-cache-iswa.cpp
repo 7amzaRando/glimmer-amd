@@ -132,6 +132,13 @@ bool llama_kv_cache_iswa::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1
     return res;
 }
 
+bool llama_kv_cache_iswa::seq_tree_prune(llama_seq_id seq_id, llama_pos p0, const int32_t * keep_nodes, int32_t n_keep) {
+    bool res = true;
+    res = res & kv_base->seq_tree_prune(seq_id, p0, keep_nodes, n_keep);
+    res = res & kv_swa ->seq_tree_prune(seq_id, p0, keep_nodes, n_keep);
+    return res;
+}
+
 void llama_kv_cache_iswa::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
     kv_base->seq_cp(seq_id_src, seq_id_dst, p0, p1);
     kv_swa ->seq_cp(seq_id_src, seq_id_dst, p0, p1);

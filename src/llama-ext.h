@@ -214,6 +214,12 @@ LLAMA_API uint32_t llama_n_spans_max(const struct llama_context * ctx);
 // 0 (default) is seen by all, scope k > 0 is hidden from other scopes in full attn layers
 LLAMA_API bool llama_batch_ext_set_attn_scope(struct llama_batch_ext * batch, int32_t idx, int32_t scope);
 
+// draft-tree verification (glimmer-amd): parent batch index of entry idx,
+// -1 for the tree root, -2 (default) for entries that are not part of a tree.
+// Tree entries share one sequence, parent index < idx, pos = parent pos + 1.
+// The whole tree must land in a single ubatch.
+LLAMA_API bool llama_batch_ext_set_tree_parent(struct llama_batch_ext * batch, int32_t idx, int32_t parent);
+
 // Label of option i of a decision model ("<arch>.decision.labels"), nullptr past the last one
 LLAMA_API const char * llama_model_decision_label(const struct llama_model * model, uint32_t i);
 

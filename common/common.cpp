@@ -2119,6 +2119,10 @@ void common_memory::init(llama_context * ctx_tgt, llama_context * ctx_dft) {
     this->ctx_dft = ctx_dft;
 }
 
+bool common_memory::seq_tree_prune(llama_seq_id seq_id, llama_pos p0, const int32_t * keep_nodes, int32_t n_keep) const {
+    return llama_memory_seq_tree_prune(llama_get_memory(ctx_tgt), seq_id, p0, keep_nodes, n_keep);
+}
+
 void common_memory::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) const {
     common_context_seq_rm(ctx_tgt, seq_id, p0, p1);
     if (ctx_dft) {
@@ -2812,6 +2816,13 @@ llama_batch_ext * common_batch::get_sub_batch(int32_t off, int32_t n) {
         }
         if (t.attn_scope != 0 && !llama_batch_ext_set_attn_scope(res, idx, t.attn_scope)) {
             GGML_ABORT("%s: failed to set the attention scope of the entry at index %d\n", __func__, i);
+        }
+        if (t.tree_parent != -2) {
+            // parent is relative to the full batch; the tree must not be split
+            GGML_ASSERT(t.tree_parent == -1 || t.tree_parent >= off);
+            if (!llama_batch_ext_set_tree_parent(res, idx, t.tree_parent == -1 ? -1 : t.tree_parent - off)) {
+                GGML_ABORT("%s: failed to set the tree parent of the entry at index %d\n", __func__, i);
+            }
         }
     }
 

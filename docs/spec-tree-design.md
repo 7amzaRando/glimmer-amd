@@ -1,9 +1,36 @@
 # Draft-tree speculative decoding for DFlash2 (glimmer-amd fork)
 
-Status: phase 2 foundation. Tree logic exists in `common/spec-tree.{h,cpp}` behind
-`--spec-draft-tree-n` (default 0 = off). It is **not yet wired into verification**:
-no tree batch is ever submitted to the target model. Nothing here changes the
-existing linear path when the flag is off.
+Status: phase 2b core plumbing implemented (batch/ubatch/mask/KV prune +
+common/server transport), behind `--spec-draft-tree-n` (default 0 = off).
+Server construction/acceptance wiring is NOT enabled yet: no tree batch is
+submitted by the server. Nothing changes the linear path when the flag is off.
+
+Implemented 2b core:
+- `llama_batch_ext_set_tree_parent()`; allocr validation (one root,
+  parent<child, same seq set, pos=parent+1); ubatch remap (asserts tree not
+  split across ubatches).
+- KV cells record `ext.tree_node` (ubatch node index) in apply_ubatch.
+  Duplicate (seq,pos) cells are allowed (seq_pos is a set of (pos,cell)).
+- Mask: tree cells at pos >= root pos visible iff ancestor-or-self of query
+  (parent walk), SWA by position difference; pre-root cells use normal
+  causal/SWA rules. Row-reuse shortcut disabled for tree queries. Same
+  ancestor rule in no-cache graph mask. Guards: no block_uniform, no alibi.
+- Commit: `llama_memory_seq_tree_prune(mem, seq, p0, keep_nodes, n)` removes
+  seq cells pos>=p0 whose tree_node not kept; iswa delegates to both caches.
+  Other memory types return false (default virtual).
+- Tests: test-batch-alloc tree_parent (remap/validation), test-spec-tree
+  greedy token-match simulation vs linear greedy (deterministic target).
+
+Remaining blocker for server enablement:
+- Draft candidate rows: spec_draft_q only filled by draft-simple/mtp today;
+  DFlash rows + user deferring DFlash download. Tree builder needs rows.
+- Acceptance accounting in server speculative loop (prompt.tokens insert /
+  keep_first / seq_rm rollback assume linear draft length; tree needs
+  prune-then-rollback and depth-based accounting), sampler/grammar state
+  along accepted path, checkpoint/replay interplay, sub-batch splitting
+  guarantee (tree in one ubatch/sub-batch).
+- On-model correctness gate: greedy tree output token-matches greedy linear
+  on same prompt (needs weights + GPU; host simulation is not a substitute).
 
 ## How upstream verification works today
 

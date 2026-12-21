@@ -126,6 +126,64 @@ int main() {
         CHECK(std::fabs(frac - 0.2) < 0.02);
     }
 
+    // greedy token-match gate (simulated target, no weights): the target
+    // argmax is a deterministic function of the accepted prefix. Concatenated
+    // tree-step acceptances must exactly match plain linear greedy decoding,
+    // whatever candidates the tree contains. This is the host-side analogue
+    // of the on-model gate: greedy tree output == greedy linear output.
+    {
+        auto target_next = [](const std::vector<llama_token> & prefix) {
+            uint32_t h = 2166136261u;
+            for (llama_token tok : prefix) {
+                h = (h ^ (uint32_t) tok) * 16777619u;
+            }
+            return (llama_token) (h % 50);
+        };
+        // linear greedy reference
+        std::vector<llama_token> linear = { 99 };
+        for (int i = 0; i < 64; ++i) {
+            linear.push_back(target_next(linear));
+        }
+        // tree steps with arbitrary candidate rows (vocab 0..49)
+        std::vector<llama_token> via_tree = { 99 };
+        std::mt19937 rng3(7);
+        while (via_tree.size() < linear.size()) {
+            std::vector<std::vector<llama_token_data>> crows;
+            for (int d = 0; d < 6; ++d) {
+                std::vector<llama_token_data> r;
+                for (int k = 0; k < 4; ++k) {
+                    r.push_back({ (llama_token) (rng3() % 50), 0.0f, 0.25f });
+                }
+                crows.push_back(r);
+            }
+            common_draft_tree_builder::options topt;
+            topt.n_nodes_max = 24;
+            auto ttree = common_draft_tree_builder::build(via_tree.back(), crows, topt, rng3);
+            CHECK(ttree.validate());
+            // per-node target argmax from the node's ancestor prefix
+            std::vector<llama_token> argmax(ttree.nodes.size());
+            for (size_t v = 0; v < ttree.nodes.size(); ++v) {
+                std::vector<llama_token> prefix = via_tree;
+                std::vector<llama_token> path;
+                for (int32_t u = (int32_t) v; u > 0; u = ttree.nodes[u].parent) {
+                    path.push_back(ttree.nodes[u].id);
+                }
+                for (auto it = path.rbegin(); it != path.rend(); ++it) {
+                    prefix.push_back(*it);
+                }
+                argmax[v] = target_next(prefix);
+            }
+            auto accepted = common_draft_tree_accept_greedy(ttree, argmax);
+            CHECK(!accepted.empty());
+            for (llama_token tok : accepted) {
+                if (via_tree.size() < linear.size()) {
+                    via_tree.push_back(tok);
+                }
+            }
+        }
+        CHECK(via_tree == linear);
+    }
+
     if (n_fail == 0) {
         printf("test-spec-tree: all checks passed\n");
         return 0;

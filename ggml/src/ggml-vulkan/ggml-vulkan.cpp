@@ -3883,6 +3883,13 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
         return is_rdna3_or_4 ? 4u : rows;
     };
     uint32_t rm_iq = 2 * rm_kq;
+    // glimmer-amd experiment: rows per IQ mul_mat_vec workgroup (default unchanged)
+    if (const char * env = getenv("GGML_VK_IQ_ROWS")) {
+        const uint32_t v = (uint32_t) atoi(env);
+        if (v == 1 || v == 2 || v == 4 || v == 8) {
+            rm_iq = v;
+        }
+    }
 
     const bool use_subgroups = device->subgroup_arithmetic;
     // The Imagination proprietary compiler rejects the subgroup-only dequant mul_mat_vec
@@ -3893,7 +3900,16 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
     const bool use_subgroups16 = use_subgroups && subgroup_min_size_16 && !is_imagination_proprietary;
 
     const uint32_t subgroup_size = (device->vendor_id == VK_VENDOR_ID_INTEL && device->subgroup_size_control && device->subgroup_min_size <= 16 && device->subgroup_max_size >= 16) ? 16 : device->subgroup_size;
-    const uint32_t subgroup_size16 = std::max(subgroup_size, 16u);
+    uint32_t subgroup_size16 = std::max(subgroup_size, 16u);
+    // glimmer-amd experiment: force subgroup size for IQ/K-quant mat-vec
+    // pipelines, e.g. 32 on RDNA3 (wave32) vs the reported 64. Default unchanged.
+    if (const char * env = getenv("GGML_VK_FORCE_SUBGROUP16")) {
+        const uint32_t v = (uint32_t) atoi(env);
+        if ((v == 16 || v == 32 || v == 64) && device->subgroup_size_control &&
+                v >= device->subgroup_min_size && v <= device->subgroup_max_size) {
+            subgroup_size16 = v;
+        }
+    }
 
     const uint32_t force_subgroup_size = use_subgroups ? subgroup_size : 0;
     const uint32_t force_subgroup_size16 = use_subgroups16 ? subgroup_size16 : 0;

@@ -626,6 +626,38 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
     return true;
 }
 
+bool llama_kv_cache::seq_tree_prune(llama_seq_id seq_id, llama_pos p0, const int32_t * keep_nodes, int32_t n_keep) {
+    if (other) {
+        return true;
+    }
+    GGML_ASSERT(seq_id >= 0 && (size_t) seq_id < seq_to_stream.size());
+
+    auto & cells = v_cells[seq_to_stream[seq_id]];
+    auto & head  = v_heads[seq_to_stream[seq_id]];
+
+    // collect first: seq_rm mutates the (pos, cell) index
+    std::vector<uint32_t> rm;
+    for (const auto & [pos, i] : cells.seq_pos_get(seq_id)) {
+        if (pos < p0) {
+            continue;
+        }
+        const int32_t node = cells.ext_get(i).tree_node;
+        bool keep = false;
+        for (int32_t k = 0; k < n_keep; ++k) {
+            keep = keep || keep_nodes[k] == node;
+        }
+        if (!keep) {
+            rm.push_back(i);
+        }
+    }
+    for (const uint32_t i : rm) {
+        if (cells.seq_rm(i, seq_id) && i < head) {
+            head = i;
+        }
+    }
+    return true;
+}
+
 void llama_kv_cache::seq_cp(llama_seq_id seq_id_src, llama_seq_id seq_id_dst, llama_pos p0, llama_pos p1) {
     // TODO: refactor [TAG_KV_CACHE_SHARE_CELLS]
     if (other) {
@@ -1321,12 +1353,16 @@ void llama_kv_cache::apply_ubatch(const slot_info & sinfo, const llama_ubatch & 
 
             cells.pos_set(idx, ubatch.pos[i]);
 
-            if (ubatch.is_pos_2d() || ubatch.token || hparams.ple_n_heads > 0) {
+            if (ubatch.is_pos_2d() || ubatch.token || hparams.ple_n_heads > 0 || ubatch.tree_parent) {
                 llama_kv_cell_ext ext;
 
                 if (ubatch.is_pos_2d()) {
                     ext.x = ubatch.pos[i + ubatch.n_tokens*2];
                     ext.y = ubatch.pos[i + ubatch.n_tokens];
+                }
+
+                if (ubatch.tree_parent && ubatch.tree_parent[i] != -2) {
+                    ext.tree_node = (int32_t) i;
                 }
 
                 const bool is_embd = !ubatch.token || (ubatch.is_mixed() && ubatch.type[i]);
@@ -1919,7 +1955,10 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
 
             auto & idxs = seq_idxs[seq_id];
 
-            if (!alibi) {
+            // draft tree: each query has its own ancestor set, no row reuse
+            const bool is_tree = ubatch->tree_parent != nullptr && ubatch->tree_parent[iq] != -2;
+
+            if (!alibi && !is_tree) {
                 if (seq_srct.find(seq_id) != seq_srct.end()) {
                     const uint32_t srct = seq_srct[seq_id];
 
@@ -1941,7 +1980,7 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
                 uint32_t c = jj;
 
                 // we have an exiting mask for this sequence -> update just seq_idxs
-                if (!alibi) {
+                if (!alibi && !is_tree) {
                     if (prev) {
                         if (jj >= idxs.size()) {
                             break;
@@ -1965,7 +2004,30 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T * 
 
                 p0 = cells.pos_get(j);
 
-                if (!alibi) {
+                if (is_tree && p0 >= seq_pos_min[seq_id]) {
+                    // batch-internal tree cell: visible iff it is the query
+                    // node or one of its ancestors. Cells before the root
+                    // position are pre-batch history (position rules below).
+                    const int32_t node = cells.ext_get(j).tree_node;
+                    bool visible = false;
+                    for (int32_t v = (int32_t) iq; v >= 0; v = ubatch->tree_parent[v]) {
+                        if (v == node) {
+                            visible = true;
+                            break;
+                        }
+                    }
+                    if (!visible) {
+                        goto skip;
+                    }
+                    // SWA window by depth difference == position difference
+                    if (swa && llama_hparams::is_masked_swa(n_swa, swa_type, p0, p1)) {
+                        goto skip;
+                    }
+                    data[idst + c] = mask_keep;
+                    continue;
+                }
+
+                if (!alibi && !is_tree) {
                     if (!prev) {
                         // record all cells for which: p0 >= seq_pos_min[seq_id] - n_swa - 32
                         if (p0 + (int32_t) (n_swa + 32) >= seq_pos_min[seq_id]) {
@@ -2086,6 +2148,8 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const 
         }
 
         GGML_ASSERT(n_tokens%n_stream == 0);
+        GGML_ASSERT(!ubatch->tree_parent || !attn_mask.block_uniform);
+        GGML_ASSERT(!ubatch->tree_parent || !hparams.use_alibi);
 
         // n_tps == n_tokens_per_stream
         const int64_t n_tps = n_tokens/n_stream;
