@@ -28,6 +28,7 @@ jobs:
             -DGGML_VULKAN=ON `
             -DGGML_NATIVE=OFF `
             -DLLAMA_CURL=OFF `
+          -DLLAMA_OPENSSL=OFF `
             -DLLAMA_BUILD_SERVER=ON
 
       - name: Build llama-server and llama-bench
