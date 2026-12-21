@@ -227,3 +227,33 @@ Round 3 knobs (env-gated, defaults unchanged; roadmap docs/perf-roadmap.md):
 - `GGML_VK_FA_WG_SIZE=64|128|256`: scalar FA workgroup size, guarded.
 - `GGML_VK_FA_SHMEM_STAGING=1`: scalar FA K/V shmem staging (was NVIDIA-only).
 - `GGML_VK_FA_FORCE_SCALAR=1`: prefill FA scalar instead of coopmat1.
+
+Round 2/3 results (RX 7600 XT, IQ3_M; kill criteria met, knobs stay env-only):
+- KQ_ROWS=1: tg 18.94 neutral. STDQ_ROWS=2: tg 18.76 slightly worse.
+- FA_BLOCK_COLS=32: depth tg 15.76 identical to baseline. Dead.
+- MATMUL_TILE=1/0: pp512 292/160 vs ~388 default. Dead, selector was right.
+- MMVQ_LARGE_WG=1: tg 17.13 vs 18.74 baseline. Dead on RDNA3.
+- FA_FORCE_SCALAR=1: pp 374.60, tg 18.73. Dead.
+- FA_WG_SIZE=256: depth 15.56; FA_SHMEM_STAGING=1: depth 15.60. Dead.
+- FA_WG_SIZE=64: depth 15.88 vs 15.76 baseline (+0.8%, single run,
+  unconfirmed; browser/YT pollution is same order). NOT flipped: needs a
+  clean confirm (close browser, depth 131072, baseline vs 64 back-to-back).
+  If confirmed, flip = RDNA3 scalar-FA decode default wg 64 in
+  get_fa_tuning_params_scalar. Prepared, pending that run.
+- Depth baseline with rows=1: 15.76 (was 15.04 rows=4 era).
+
+Round 4 knobs (env-gated, defaults unchanged):
+- `GGML_VK_IQ3_TPB=4|8|16|32`: IQ3_S mat-vec invocations/superblock via
+  specialization constant_id 4 in mul_mat_vec_iq3_s.comp (0/unset = upstream
+  8/16). Work-unit loop reproduces upstream assignment for TPB 8/16 exactly.
+  Bench tg128; keep if +>0.15 repeat.
+- `GGML_VK_FA_D_SPLIT=1|2|4|8|16`, `GGML_VK_FA_ROW_SPLIT=1|2|4|8`: scalar FA
+  splits, guarded (wg divisibility, block_rows % row_split, shmem support,
+  revert on failure). row_split>1 only affects prefill shapes (decode
+  block_rows=1). Bench depth screening + pp512 for row_split.
+- Prefill dequant audit (profile-first, no code): pp512 matmuls go through
+  MMQ int path (matmul_iq3_s_q8_1, activations quantized to q8_1) when
+  ggml_vk_can_use_mmq, else coopmat dequant tiles. Which dominates pp time
+  is unknown; measure before fusion work:
+  `$env:GGML_VK_PERF_LOGGER=1; .\llama-bench.exe -m <IQ3_M> -ngl 99 -fa 1 -p 512 -n 1 -r 1`
+  and report top ops. Matmul tile forcing already proved selector-optimal.

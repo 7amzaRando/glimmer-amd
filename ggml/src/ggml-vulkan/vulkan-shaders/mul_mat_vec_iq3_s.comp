@@ -9,22 +9,26 @@ FLOAT_TYPE temp[NUM_COLS][NUM_ROWS];
 
 // invocations per superblock. with many columns, 8 invocations need too many
 // registers and spill, so use 16 to halve the per-invocation B working set
-const uint TPB = NUM_COLS <= 4 ? 8 : 16;
-const uint NL  = 32 / TPB; // l steps per invocation
+// glimmer-amd: TPB_OVERRIDE (constant_id 4, 0 = upstream default) allows
+// A/B of 4/16 via GGML_VK_IQ3_TPB. Work units are the 32 (ib32, l) pairs;
+// each invocation takes 32/TPB consecutive units, which reproduces the
+// upstream assignment exactly for TPB 8 and 16.
+layout (constant_id = 4) const uint TPB_OVERRIDE = 0;
+const uint TPB = TPB_OVERRIDE != 0 ? TPB_OVERRIDE : (NUM_COLS <= 4 ? 8 : 16);
+const uint NL  = 32 / TPB; // work units per invocation
 
 void calc_superblock(const uint a_offset, const uint b_offset, const uint itid, const uint i, const uint num_blocks_per_row, const uint first_row, const uint num_rows) {
-    const uint ib32 = itid / (TPB / 8);
-    const uint l0   = (itid % (TPB / 8)) * NL;
-    const uint y_idx = i * QUANT_K + 32 * ib32;
-
     uint ibi = a_offset + first_row * num_blocks_per_row + i;
     [[unroll]] for (uint n = 0; n < num_rows; ++n) {
         const float d = float(data_a[ibi].d);
-        const uint scale = (data_a[ibi].scales[ib32/2] >> (4 * (ib32 & 1))) & 0xF;
-        const float dscale = d * (1 + 2 * scale);
-        const uint qh = data_a[ibi].qh[ib32];
         [[unroll]] for (uint ll = 0; ll < NL; ++ll) {
-            const uint l = l0 + ll;
+            const uint unit = itid * NL + ll;
+            const uint ib32 = unit / 4;
+            const uint l = unit % 4;
+            const uint y_idx = i * QUANT_K + 32 * ib32;
+            const uint scale = (data_a[ibi].scales[ib32/2] >> (4 * (ib32 & 1))) & 0xF;
+            const float dscale = d * (1 + 2 * scale);
+            const uint qh = data_a[ibi].qh[ib32];
             const u8vec2 qs = unpack8(uint32_t(data_a_packed16[ibi].qs[4 * ib32 + l])).xy; // vec4 used due to #12147
             const uint sign = data_a[ibi].signs[4 * ib32 + l];
             const vec4 grid0 = vec4(unpack8(iq3s_grid[qs.x | ((qh << (8 - 2*l)) & 0x100)]));
