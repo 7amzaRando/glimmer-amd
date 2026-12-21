@@ -3228,7 +3228,9 @@ llama_memory_i * llama_model::create_memory_attn(const llama_memory_params & par
                 layers.share ? llama_get_memory(cparams.ctx_other) : nullptr,
                 filter,
                 layers.reuse,
-                layers.share);
+                layers.share,
+                params.type_k_swa,
+                params.type_v_swa);
     }
 
     GGML_ASSERT(!hparams.is_swa_any());
