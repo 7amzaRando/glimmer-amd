@@ -1,103 +1,79 @@
-# llama.cpp
+# glimmer-amd
 
-![llama.cpp](https://raw.githubusercontent.com/ggml-org/llama-brand/refs/heads/master/logo/svg/cover/llama-cpp/cover-llama-cpp-dark.svg)
+A cherry-pick fork of [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) tuned for one job: running **Muse Glimmer 1.5 30B** locally for agentic coding on an **AMD RX 7600 XT 16GB** (RDNA3, Windows, Vulkan) at **128K context with zero RAM offloading**.
 
-<div align="center">
+Base commit: `5e6424ef` (2026-12-21). Ideas adapted from [ApatheticMioz/glimmer-turbo-win](https://github.com/ApatheticMioz/glimmer-turbo-win) (MIT); its CUDA Q4_U path only accelerates Meta's INT4 checkpoint (~18.6 GiB at 128K), which does not fit 16GB, so this fork targets the IQ3_M GGUF instead.
 
-<b>LLM inference in C/C++</b>
+## Measured on the target card
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Release](https://img.shields.io/github/v/release/ggml-org/llama.cpp?color=brightgreen)](https://github.com/ggml-org/llama.cpp/releases?q=tag:v1)
-[![Nightly](https://img.shields.io/github/v/release/ggml-org/llama.cpp?label=nightly&filter=b*&color=orange)](https://github.com/ggml-org/llama.cpp/releases?q=b)
-[![Server](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/server.yml?label=Server)](https://github.com/ggml-org/llama.cpp/actions/workflows/server.yml)
-[![Docker](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/docker.yml?label=Docker)](https://github.com/ggml-org/llama.cpp/actions/workflows/docker.yml)
-[![Winget](https://img.shields.io/github/actions/workflow/status/ggml-org/llama.cpp/winget.yml?label=Winget)](https://github.com/ggml-org/llama.cpp/actions/workflows/winget.yml)
+Muse Glimmer 1.5 30B Unbound IQ3_M (11.93 GiB, 3.66 bpw), `-ngl 99 -fa 1`:
 
-[v1.0.0](https://huggingface.co/blog/ggml-org/llama-cpp-v1) / [ggml](https://github.com/ggml-org/ggml) / [ops](https://github.com/ggml-org/llama.cpp/blob/master/docs/ops.md) / [maintainer PRs](https://github.com/ggml-org/llama.cpp/pulls?q=is%3Apr%20is%3Aopen%20draft%3AFalse%20(author%3Asanmai%20OR%20author%3Argerganov%20OR%20author%3AKitaitiMakoto%20OR%20author%3Adanbev%20OR%20author%3Aaldehir%20OR%20author%3Amax-krasnyansky%20OR%20author%3ACISC%20OR%20author%3Aggerganov%20OR%20author%3Aam17an%20OR%20author%3Ajhen0409%20OR%20author%3Abartowski1182%20OR%20author%3Anikwen%20OR%20author%3Ahipudding%20OR%20author%3Aravi9%20OR%20author%3AServeurpersoCom%20OR%20author%3Athelittlefireman%20OR%20author%3Apwilkin%20OR%20author%3Areeselevine%20OR%20author%3Angxson%20OR%20author%3Ajeffbolznv%20OR%20author%3Amarty1885%20OR%20author%3A0cc4m%20OR%20author%3ATitaniumtown%20OR%20author%3Aangt%20OR%20author%3AIMbackK%20OR%20author%3Aarthw%20OR%20author%3AJohannesGaessler%20OR%20author%3AORippler%20OR%20author%3Aruixiang63%20OR%20author%3Axctan%20OR%20author%3AmasterFoad%20OR%20author%3Aallozaur%20OR%20author%3AAndreas-Krebbel%20OR%20author%3Ayomaytk%20OR%20author%3Aaendk%20OR%20author%3Awine99%20OR%20author%3Agaugarg-nv%20OR%20author%3Ataronaeo%20OR%20author%3Aforforever73%20OR%20author%3Achaxu01%20OR%20author%3Alhez%20OR%20author%3AAlekseiNikiforovIBM%20OR%20author%3Anetrunnereve%20OR%20author%3Afairydreaming%20OR%20author%3Aynankani%20OR%20author%3Aanujj%20OR%20author%3AAaronStGeorge%20OR%20author%3Aanavp-nvidia%20OR%20author%3AGeramy%20OR%20author%3Atboinovski1%20OR%20author%3Awanghqc)%20sort%3Aupdated-desc) / [dev stats](https://github.com/ggml-org/llama.cpp-dev) / [lib llama API](https://github.com/ggml-org/llama.cpp/issues/9289) / [llama-server REST API](https://github.com/ggml-org/llama.cpp/issues/9291)
+| Test | Result |
+| --- | ---: |
+| Decode tg128 (short context) | **17.57 tok/s** |
+| Prefill pp512 | **384.40 tok/s** |
+| Decode tg128 @ depth 131072 (q4_1 KV) | **15.04 tok/s** |
+| Prefill pp512 @ depth 131072 | **132.72 tok/s** |
+| Server chat, 128K hybrid KV | **16.8 tok/s decode, 149 tok/s prefill** |
+| VRAM, 128K server + browser open | **14,412 MB** |
 
-</div>
+LM Studio baseline on the same machine/model: ~7 tok/s. Deep context costs little because 39 of 52 layers are sliding-window (2048) and only 13 grow with context.
 
-## Description
+## What this fork adds
 
-The main goal of `llama.cpp` is to enable LLM (and MLLM) inference with minimal setup and state-of-the-art performance on a wide range of hardware - locally and in the cloud.
+Upstream already had the Muse architecture/parser, DFlash2 speculative decoding, window-sized SWA KV cache, and Vulkan top-k. This fork adds:
 
-The `llama.cpp` project is built on top of the [ggml](https://github.com/ggml-org/ggml) library.
+1. **Hybrid KV precision** — `--cache-type-k-swa` / `--cache-type-v-swa` (`-ctkswa` / `-ctvswa`). Global layers q4_1 + sliding-window layers q8_0 is what makes 128K + browser fit in 16GB. Defaults inherit the global types, so stock behavior is unchanged.
+2. **No-think parser fix** — `enable_thinking=false` generation prompt is reported correctly instead of re-adding a thinking channel.
+3. **Draft-tree speculation (phase 2a+2b core)** — tree builder, ancestor attention mask, acceptance walks, `tree_parent` plumbing through batch/ubatch/KV, and KV prune of non-accepted branches, behind `--spec-draft-tree-n` (default off). Host-side greedy token-match simulation passes; server wiring is pending candidate-row sources and the on-model correctness gate. Design: `docs/spec-tree-design.md`.
+4. **Vulkan A/B knobs** (defaults unchanged) — `GGML_VK_IQ_ROWS=1|2|4|8`, `GGML_VK_FORCE_SUBGROUP16=16|32|64`, for closing the gap to the ~24 tok/s bandwidth ceiling.
+5. **Self-contained Windows Vulkan CI** — GitHub Actions builds `llama-server` + `llama-bench` (no OpenSSL dependency); download the `glimmer-amd-windows-vulkan-x64` artifact from the latest successful run, extract twice.
 
-## Quick start
+Deferred: DFlash drafter (VRAM headroom), server tree wiring, multi-stream/concurrency work, sparse-attention CUDA kernels. Details and audit notes: `README-FORK.md`.
 
-A few options to get `llama.cpp` installed on your machine:
+## Run it
 
-```bash
-# curl
-curl -LsSf https://llama.app/install.sh | sh
-
-# powershell
-irm https://llama.app/install.ps1 | iex
+```powershell
+.\llama-server.exe -m Muse-Glimmer-1.5-30B-Unbound-IQ3_M.gguf `
+  --alias muse-glimmer --jinja -ngl 99 -fa on -c 131072 -np 1 `
+  -ctk q4_1 -ctv q4_1 -ctkswa q8_0 -ctvswa q8_0 `
+  --temp 1.0 --top-p 0.95 --top-k 64 --host 127.0.0.1 --port 8080
 ```
 
-- Visit https://llama.app and follow the instructions
-- Run with Docker - see our [Docker documentation](docs/docker.md)
-- Download pre-built binaries from the [releases page](https://github.com/ggml-org/llama.cpp/releases)
-- Build from source by cloning this repository - check out [our build guide](docs/build.md)
+opencode provider (`opencode.json`):
 
-Once installed:
-
-```sh
-# Download and run a model directly from Hugging Face
-llama cli -hf ggml-org/Qwen3.5-0.8B-GGUF
-
-# Launch OpenAI-compatible API server
-llama serve -hf ggml-org/Qwen3.5-0.8B-GGUF
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "llamacpp": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "llama.cpp (glimmer-amd)",
+      "options": { "baseURL": "http://127.0.0.1:8080/v1" },
+      "models": {
+        "muse-glimmer": {
+          "name": "Muse Glimmer 1.5 30B IQ3_M",
+          "tool_call": true,
+          "limit": { "context": 131072, "output": 16384 }
+        }
+      }
+    }
+  }
+}
 ```
 
-<table align="center">
-    <tr>
-        <td align="center" width=50%>
-            <img width="1310" height="888" alt="VLM session with `llama cli`" src="https://github.com/user-attachments/assets/88726b48-1713-48aa-a525-95a02e78afc4" />
-            <i>VLM session with <b>llama cli</b></i>
-        </td>
-        <td align="center">
-            <img width="1392" height="958" alt="Llama Chat, the built-in chat app, against `llama serve` running Qwen 3.6" src="https://github.com/user-attachments/assets/b402f972-2e32-4def-8771-8d849f08cf2e" />
-            <i>Llama Chat, the built-in chat app, against <b>llama serve</b></i>
-        </td>
-    </tr>
-<table>
+## Build it yourself (Windows)
 
-## Documentation
+```powershell
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release `
+  -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DLLAMA_CURL=OFF -DLLAMA_OPENSSL=OFF
+cmake --build build --config Release -j --target llama-server llama-bench
+```
 
-#### Tools
+Requires VS2022 C++ Build Tools and the Vulkan SDK. Or just grab the CI artifact.
 
-- [cli](tools/cli/README.md)
-- [completion](tools/completion/README.md)
-- [server](tools/server/README.md)
-- [Text-to-speech (TTS) models](docs/multimodal/tts.md)
-- [GBNF grammars](grammars/README.md)
+## Notes
 
-#### Development
-
-- [How to build](docs/build.md)
-- [Running on Docker](docs/docker.md)
-- [Build on Android](docs/android.md)
-- [Multi-GPU usage](docs/multi-gpu.md)
-- [Performance troubleshooting](docs/development/token_generation_performance_tips.md)
-- [GGML tips & tricks](https://github.com/ggml-org/llama.cpp/wiki/GGML-Tips-&-Tricks)
-- [XCFramework](docs/xcframework.md)
-- [Completions](docs/completions.md)
-- [Models](docs/models.md)
-- [Release process](docs/release.md)
-
-## Contributing
-
-- Contributors can open PRs
-- Collaborators will be invited based on contributions
-- Maintainers can push to branches in the `llama.cpp` repo and merge PRs into the `master` branch
-- Any help with managing issues, PRs and projects is very appreciated!
-- Read the [CONTRIBUTING.md](CONTRIBUTING.md) for more information
-
-## Acknowledgements
-
-- [yhirose/cpp-httplib](https://github.com/yhirose/cpp-httplib) - Single-header HTTP server, used by `llama-server` - MIT license
-- [google/wuffs](https://github.com/google/wuffs) - Single-file image format decoder, used by multimodal subsystem - Apache 2.0 or MIT license
-- [nlohmann/json](https://github.com/nlohmann/json) - Single-header JSON library, used by various tools/examples - MIT License
-- [mackron/miniaudio](https://github.com/mackron/miniaudio) - Single-header audio format decoder, used by multimodal subsystem - Public domain
-- [sheredom/subprocess.h](https://github.com/sheredom/subprocess.h) - Single-header process launching solution for C and C++ - Public domain
+- Download model files individually (`hf download ... --include "*IQ3_M.gguf"`); LM Studio bundles a 3.85GB vision projector into every option.
+- Never use `--swa-full` here; it wastes ~1.5 GiB of KV.
+- Upstream llama.cpp documentation, other backends, and the full feature set live at [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp). This fork is MIT-licensed like upstream.
