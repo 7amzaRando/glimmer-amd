@@ -1463,6 +1463,15 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device, 
         }
     }
 
+    // glimmer-amd: RDNA3/4 scalar FA decode default workgroup 64.
+    // Measured RX 7600 XT depth 131072: tg 16.05 (wg64) vs 15.88 (wg128),
+    // repeated positive. Env knob below still overrides.
+    if (device->vendor_id == VK_VENDOR_ID_AMD &&
+        (device->architecture == AMD_RDNA3 || device->architecture == AMD_RDNA4) &&
+        n_rows == 1 && result.workgroup_size > 64) {
+        result.workgroup_size = 64;
+    }
+
     // glimmer-amd A/B: scalar FA workgroup size (decode default subgroup*4).
     // Must be a subgroup multiple and not exceed useful parallelism.
     if (const char * env = getenv("GGML_VK_FA_WG_SIZE")) {
