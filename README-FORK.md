@@ -220,3 +220,10 @@ Rejected/dead ends round 2:
   GGML_VK_PERF_LOGGER profile on card before touching.
 - Draft-tree server wiring: still blocked on candidate rows (no drafter,
   user deferred DFlash) + linear acceptance accounting. Unchanged.
+
+Round 3 knobs (env-gated, defaults unchanged; roadmap docs/perf-roadmap.md):
+- `GGML_VK_MMVQ_LARGE_WG=1`: large mat-vec workgroup (subgroup*4, hybrid
+  reduction) for m<=8192 on AMD; upstream AMD always subgroup-sized.
+- `GGML_VK_FA_WG_SIZE=64|128|256`: scalar FA workgroup size, guarded.
+- `GGML_VK_FA_SHMEM_STAGING=1`: scalar FA K/V shmem staging (was NVIDIA-only).
+- `GGML_VK_FA_FORCE_SCALAR=1`: prefill FA scalar instead of coopmat1.

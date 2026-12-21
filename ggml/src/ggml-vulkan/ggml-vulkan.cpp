@@ -1433,6 +1433,27 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device, 
         }
     }
 
+    // glimmer-amd A/B: scalar FA workgroup size (decode default subgroup*4).
+    // Must be a subgroup multiple and not exceed useful parallelism.
+    if (const char * env = getenv("GGML_VK_FA_WG_SIZE")) {
+        const uint32_t v = (uint32_t) atoi(env);
+        const uint32_t cap = result.block_cols * result.d_split * result.row_split;
+        if ((v == 32 || v == 64 || v == 128 || v == 256 || v == 512) &&
+            v % result.subgroup_size == 0 && v <= cap) {
+            result.workgroup_size = v;
+        }
+    }
+
+    // glimmer-amd A/B: scalar FA K/V shared-memory staging (default NVIDIA-only).
+    if (const char * env = getenv("GGML_VK_FA_SHMEM_STAGING")) {
+        if (env[0] == '0') {
+            result.shmem_staging = 0;
+        } else if (env[0] == '1' &&
+                   ggml_vk_flash_attn_scalar_shmem_support(device, result, hsk, hsv, f32acc, k_type, v_type)) {
+            result.shmem_staging = 1;
+        }
+    }
+
     // With head sizes above 128, 16 rows per workgroup spill registers on Qualcomm and run about
     // 40x slower; at large KV a single dispatch can then exceed the Windows GPU timeout.
     if (device->vendor_id == VK_VENDOR_ID_QUALCOMM && (hsk > 128 || hsv > 128)) {
@@ -1569,6 +1590,11 @@ static vk_fa_tuning_params get_fa_tuning_params_coopmat2(const vk_device& device
 vk_fa_tuning_params get_fa_tuning_params(const vk_device& device, uint32_t hsk, uint32_t hsv, uint32_t n_rows, uint32_t n_kv, uint32_t n_kv_heads, ggml_type k_type, ggml_type v_type, bool f32acc, uint32_t qk_ratio, bool kv_rows, bool allow_flip) {
     FaCodePath path = device->coopmat2 ? FA_COOPMAT2 :
                       device->coopmat1_fa_support ? FA_COOPMAT1 : FA_SCALAR;
+
+    // glimmer-amd A/B: force scalar FA (prefill coopmat vs scalar with quantized KV)
+    if (getenv("GGML_VK_FA_FORCE_SCALAR") != nullptr) {
+        path = FA_SCALAR;
+    }
 
     if (path == FA_COOPMAT2 && k_type == GGML_TYPE_BF16 && !device->coopmat2_bf16_support) {
         path = FA_COOPMAT1;
@@ -7255,6 +7281,12 @@ static vk_pipeline ggml_vk_get_dequantize_mul_mat_vec(ggml_backend_vk_context * 
 
     // heuristic to choose workgroup size
     uint32_t dmmv_wg = DMMV_WG_SIZE_SUBGROUP;
+    // glimmer-amd A/B: large mat-vec workgroup (subgroup*4, hybrid reduction)
+    // on AMD, where upstream always picks subgroup-sized workgroups.
+    static const bool mmvq_large_wg = getenv("GGML_VK_MMVQ_LARGE_WG") != nullptr;
+    if (mmvq_large_wg && m <= 8192 && k >= 1024) {
+        dmmv_wg = DMMV_WG_SIZE_LARGE;
+    }
     if ((ctx->device->vendor_id == VK_VENDOR_ID_NVIDIA && ctx->device->architecture != vk_device_architecture::NVIDIA_PRE_TURING) || ctx->device->vendor_id == VK_VENDOR_ID_INTEL) {
         // Prefer larger workgroups when M is small, to spread the work out more
         // and keep more SMs busy.
@@ -7349,6 +7381,12 @@ static vk_pipeline ggml_vk_get_dequantize_mul_mat_vec_id(ggml_backend_vk_context
 
     // heuristic to choose workgroup size
     uint32_t dmmv_wg = DMMV_WG_SIZE_SUBGROUP;
+    // glimmer-amd A/B: large mat-vec workgroup (subgroup*4, hybrid reduction)
+    // on AMD, where upstream always picks subgroup-sized workgroups.
+    static const bool mmvq_large_wg = getenv("GGML_VK_MMVQ_LARGE_WG") != nullptr;
+    if (mmvq_large_wg && m <= 8192 && k >= 1024) {
+        dmmv_wg = DMMV_WG_SIZE_LARGE;
+    }
     if ((ctx->device->vendor_id == VK_VENDOR_ID_NVIDIA && ctx->device->architecture != vk_device_architecture::NVIDIA_PRE_TURING) || ctx->device->vendor_id == VK_VENDOR_ID_INTEL) {
         // Prefer larger workgroups when M is small, to spread the work out more
         // and keep more SMs busy.
