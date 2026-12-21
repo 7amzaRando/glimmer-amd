@@ -1621,6 +1621,11 @@ private:
             slots.emplace_back();
         }
 
+        if (params_base.speculative.draft.tree_n > 0) {
+            SRV_WRN("--spec-draft-tree-n=%d is not yet wired into verification (glimmer-amd phase 2a); using linear drafts\n",
+                    params_base.speculative.draft.tree_n);
+        }
+
         // try speculative decoding
         if (ctx_tgt_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_NO) {
             try {

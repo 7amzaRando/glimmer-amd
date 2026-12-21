@@ -1,4 +1,4 @@
-# glimmer-amd-fork (phase 1)
+# glimmer-amd-fork (phase 2a)
 
 Cherry-pick fork of upstream `ggml-org/llama.cpp` for Muse Glimmer 1.5 30B on
 RX 7600 XT 16GB (RDNA3, Windows, Vulkan), 128K context, zero RAM offload.
@@ -27,11 +27,21 @@ Missing upstream, implemented in this fork:
    `<|start|>assistant to=user<|message|>` (enable_thinking=false), that header is
    reported as the generation prompt instead of re-adding a thinking channel.
 
+3. **Draft-tree foundation (phase 2a)** — `common/spec-tree.{h,cpp}`: tree
+   structure, best-first builder from DFlash2 candidate rows, ancestor
+   visibility mask, greedy + rejection acceptance walks (unit-tested,
+   `tests/test-spec-tree.cpp`). Flag `--spec-draft-tree-n` (default 0 = off).
+   **Not yet wired into verification**: no tree batch reaches the target model;
+   server warns and uses linear drafts if the flag is set. Design + remaining
+   plumbing (tree_parent through batch/ubatch/mask/KV commit):
+   `docs/spec-tree-design.md`.
+
 Deferred, with reasons:
-- **Draft-tree speculation**: upstream has no tree-mask support in batch/KV/graph
-  (no "tree" in common/speculative.cpp, src/llama-batch.h, include/llama.h).
-  Porting needs tree attention masks + KV rollback + Vulkan FA mask handling.
-  Phase 2 candidate; biggest remaining decode lever.
+- **Draft-tree verification plumbing (phase 2b)**: upstream batch/KV/graph have
+  no tree-mask support; needs tree_parent field, ancestor mask in
+  set_input_attn_mask, and KV commit of the accepted path only. Biggest
+  remaining decode lever; correctness gate is greedy tree output token-matching
+  greedy linear output.
 - **Spec-busy gating / concurrency plumbing**: multi-stream only; irrelevant single-stream.
 - **In-graph top-k gating**: upstream Vulkan already has top-k pipelines; the fork's
   gain was avoiding logits D2H at N>=64 streams. Minor single-stream.

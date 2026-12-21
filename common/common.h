@@ -358,6 +358,8 @@ struct common_params_speculative_draft {
 
     bool probabilistic = false; // sample the draft and verify by rejection, instead of argmax and match
 
+    int32_t tree_n = 0; // draft-tree nodes to verify per step, root included (0 = linear drafts, glimmer-amd fork)
+
     common_params_model mparams;
 
     llama_context * ctx_tgt = nullptr;
