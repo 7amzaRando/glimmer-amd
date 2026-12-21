@@ -10,7 +10,7 @@ Muse Glimmer 1.5 30B Unbound IQ3_M (11.93 GiB, 3.66 bpw), `-ngl 99 -fa 1`:
 
 | Test | Result |
 | --- | ---: |
-| Decode tg128 (short context) | **17.57 tok/s** |
+| Decode tg128 (short context) | **18.88 tok/s** (IQ rows=1; upstream default 17.57) |
 | Prefill pp512 | **384.40 tok/s** |
 | Decode tg128 @ depth 131072 (q4_1 KV) | **15.04 tok/s** |
 | Prefill pp512 @ depth 131072 | **132.72 tok/s** |
@@ -26,7 +26,7 @@ Upstream already had the Muse architecture/parser, DFlash2 speculative decoding,
 1. **Hybrid KV precision** — `--cache-type-k-swa` / `--cache-type-v-swa` (`-ctkswa` / `-ctvswa`). Global layers q4_1 + sliding-window layers q8_0 is what makes 128K + browser fit in 16GB. Defaults inherit the global types, so stock behavior is unchanged.
 2. **No-think parser fix** — `enable_thinking=false` generation prompt is reported correctly instead of re-adding a thinking channel.
 3. **Draft-tree speculation (phase 2a+2b core)** — tree builder, ancestor attention mask, acceptance walks, `tree_parent` plumbing through batch/ubatch/KV, and KV prune of non-accepted branches, behind `--spec-draft-tree-n` (default off). Host-side greedy token-match simulation passes; server wiring is pending candidate-row sources and the on-model correctness gate. Design: `docs/spec-tree-design.md`.
-4. **Vulkan A/B knobs** (defaults unchanged) — `GGML_VK_IQ_ROWS=1|2|4|8`, `GGML_VK_FORCE_SUBGROUP16=16|32|64`, for closing the gap to the ~24 tok/s bandwidth ceiling.
+4. **Vulkan A/B knobs** (defaults unchanged) — RDNA3/4 IQ mat-vec defaults to 1 row/workgroup (measured +7.5% decode on RX 7600 XT: 18.88 vs 17.57 tok/s; rows=8 was 13.80, subgroup32 also worse). Overrides: `GGML_VK_IQ_ROWS=1|2|4|8`, `GGML_VK_FORCE_SUBGROUP16=16|32|64`.
 5. **Self-contained Windows Vulkan CI** — GitHub Actions builds `llama-server` + `llama-bench` (no OpenSSL dependency); download the `glimmer-amd-windows-vulkan-x64` artifact from the latest successful run, extract twice.
 
 Deferred: DFlash drafter (VRAM headroom), server tree wiring, multi-stream/concurrency work, sparse-attention CUDA kernels. Details and audit notes: `README-FORK.md`.

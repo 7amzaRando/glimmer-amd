@@ -3883,7 +3883,14 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
         return is_rdna3_or_4 ? 4u : rows;
     };
     uint32_t rm_iq = 2 * rm_kq;
-    // glimmer-amd experiment: rows per IQ mul_mat_vec workgroup (default unchanged)
+    // glimmer-amd: RDNA3/4 IQ mat-vec default 1 row/workgroup.
+    // Measured RX 7600 XT, Muse Glimmer IQ3_M: tg128 18.88 (rows=1) vs
+    // 17.88 (rows=2) vs 17.57 (rows=4 upstream) vs 13.80 (rows=8);
+    // prefill unchanged. Env knob below still overrides.
+    if (is_rdna3_or_4) {
+        rm_iq = 1;
+    }
+    // glimmer-amd experiment: rows per IQ mul_mat_vec workgroup
     if (const char * env = getenv("GGML_VK_IQ_ROWS")) {
         const uint32_t v = (uint32_t) atoi(env);
         if (v == 1 || v == 2 || v == 4 || v == 8) {
