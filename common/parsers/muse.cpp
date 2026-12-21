@@ -12,6 +12,18 @@ common_chat_params common_chat_params_init_muse(const common_chat_template &    
 
     data.prompt            = common_chat_template_direct_apply_impl(tmpl, inputs);
     data.generation_prompt = "<|start|>assistant";
+    // [glimmer-amd-fork] no-think: when the template already ends the prompt with the
+    // direct-to-user generation header (enable_thinking=false), report it as the
+    // generation prompt so the server does not re-add a thinking channel.
+    // Adapted from glimmer-turbo-win glimmer-nothink-parser.patch (MIT).
+    {
+        static const std::string no_think_gen = "<|start|>assistant to=user<|message|>";
+        const std::string prompt_str = data.prompt.str();
+        if (prompt_str.size() >= no_think_gen.size() &&
+            prompt_str.compare(prompt_str.size() - no_think_gen.size(), no_think_gen.size(), no_think_gen) == 0) {
+            data.generation_prompt = no_think_gen;
+        }
+    }
     data.format            = COMMON_CHAT_FORMAT_PEG_NATIVE;
     data.supports_thinking = true;
 
