@@ -186,3 +186,37 @@ caching on by default. Recommendations:
 Measured on Zed's PC: see Option A numbers above (build 4ff7d9c).
 Phase 2b core + Vulkan env knobs: CPU compile-check + unit tests in VM only;
 NOT verified on Vulkan/RDNA3/Windows until CI artifact + bench on card.
+
+## Round 2 A/B knobs (unmeasured, defaults unchanged)
+
+Measured round 1: GGML_VK_IQ_ROWS=1 tg128 18.88 vs 17.57 upstream default
+(+7.5%, pp unchanged) - now RDNA3/4 default. rows=2 17.88, rows=8 13.80,
+subgroup32 16.34, -b4096 -ub1024 no change.
+
+New env knobs (ggml-vulkan.cpp), bench each vs 18.88/388 baseline:
+- `GGML_VK_KQ_ROWS=1|2|4` (default 2): K-quant mat-vec rows/workgroup.
+  IQ3_M mix decode path includes Q4_K attn_v + early ffn_down, Q5_K/Q6_K
+  output (src/llama-quant.cpp attn_v/ffn_down/output rules), so rows=1 may
+  repeat the IQ win on that slice. Expected: small decode gain or neutral.
+- `GGML_VK_STDQ_ROWS=1|2` (default 1): std-quant rows multiplier
+  (pipelines use 2*rm_stdq, Q8_0 1*rm_stdq). Only relevant if embed/output
+  tensors are Q8_0-class; expected neutral-to-small.
+- `GGML_VK_FA_BLOCK_COLS=32|64|128` (decode default 64): scalar flash-attn
+  KV block columns, shmem-guarded. Test at depth (-d 131072, tg was 15.04
+  with rows=4; re-baseline first). 32 = more parallelism, 128 = fewer,
+  larger blocks. Expected: depth decode change, short-context neutral.
+- `GGML_VK_MATMUL_TILE=0|1|2` (s/m/l coopmat tile, clamped): prefill tile
+  force, non-coopmat2 selector. Test pp512 (388) and pp at depth (132.72).
+  AMD proprietary driver large-tile caveat exists upstream
+  (ggml_vulkan_coopmat_large_tile_ok); medium may win on RDNA3.
+
+Rejected/dead ends round 2:
+- IQ3_S shader TPB variant: TPB=8 compile-time in mul_mat_vec_iq3_s.comp,
+  SPIR-V precompiled via vulkan-shaders-gen; variant needs new pipeline
+  plumbing, defer until knobs above measured.
+- Logits/sampler D2H: 202K vocab output is Q5_K/Q6_K mat-vec (covered by
+  KQ_ROWS); top-k pipelines already upstream.
+- Graph submit overhead: no evidence it dominates at 53ms/token; needs
+  GGML_VK_PERF_LOGGER profile on card before touching.
+- Draft-tree server wiring: still blocked on candidate rows (no drafter,
+  user deferred DFlash) + linear acceptance accounting. Unchanged.

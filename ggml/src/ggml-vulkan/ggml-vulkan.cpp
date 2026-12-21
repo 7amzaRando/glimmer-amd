@@ -1419,6 +1419,20 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device, 
         result.shmem_staging = 0;
     }
 
+    // glimmer-amd A/B: scalar FA KV block columns. Decode (n_rows=1) default
+    // is 64; 32 doubles workgroup parallelism at depth, 128 halves it.
+    // Reverted if shared memory cannot hold the block.
+    if (const char * env = getenv("GGML_VK_FA_BLOCK_COLS")) {
+        const uint32_t v = (uint32_t) atoi(env);
+        if (v == 32 || v == 64 || v == 128) {
+            const uint32_t saved = result.block_cols;
+            result.block_cols = v;
+            if (!ggml_vk_flash_attn_scalar_shmem_support(device, result, hsk, hsv, f32acc, k_type, v_type)) {
+                result.block_cols = saved;
+            }
+        }
+    }
+
     // With head sizes above 128, 16 rows per workgroup spill registers on Qualcomm and run about
     // 40x slower; at large KV a single dispatch can then exceed the Windows GPU timeout.
     if (device->vendor_id == VK_VENDOR_ID_QUALCOMM && (hsk > 128 || hsv > 128)) {
@@ -3842,6 +3856,15 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
         device->matmul_tile_selector = [](uint32_t m, uint32_t n, uint32_t /*k*/, uint32_t /*shader_core_count*/,
                                           const std::vector<vk_matmul_pipeline_pair>& configs) -> uint32_t {
             if (configs.size() <= 1) return 0;
+            // glimmer-amd A/B: force coopmat tile config index (0=s,1=m,2=l)
+            // for prefill tuning on RDNA3; clamped, narrow-n configs skipped.
+            static const char * force_tile = getenv("GGML_VK_MATMUL_TILE");
+            if (force_tile) {
+                uint32_t last = (uint32_t)configs.size() - 1;
+                while (last > 0 && configs[last].narrow_n_max != 0) --last;
+                const uint32_t v = (uint32_t) atoi(force_tile);
+                return v <= last ? v : last;
+            }
             for (uint32_t i = 0; i < configs.size(); ++i) {
                 if (configs[i].narrow_n_max != 0 && n <= configs[i].narrow_n_max) return i;
             }
@@ -3895,6 +3918,23 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
         const uint32_t v = (uint32_t) atoi(env);
         if (v == 1 || v == 2 || v == 4 || v == 8) {
             rm_iq = v;
+        }
+    }
+    // glimmer-amd A/B: K-quant rows/workgroup. IQ3_M mix has Q4_K attn_v +
+    // early ffn_down and Q5_K/Q6_K output, so this is on the decode path.
+    // Upstream RDNA3 default rm_kq=2; rows=1 won for IQ, test same here.
+    if (const char * env = getenv("GGML_VK_KQ_ROWS")) {
+        const uint32_t v = (uint32_t) atoi(env);
+        if (v == 1 || v == 2 || v == 4) {
+            rm_kq = v;
+        }
+    }
+    // glimmer-amd A/B: std-quant (Q4_0/Q8_0 etc) rows/workgroup multiplier.
+    // Pipelines use 2*rm_stdq (Q8_0: 1*rm_stdq). Upstream default 1.
+    if (const char * env = getenv("GGML_VK_STDQ_ROWS")) {
+        const uint32_t v = (uint32_t) atoi(env);
+        if (v == 1 || v == 2) {
+            rm_stdq = v;
         }
     }
 
