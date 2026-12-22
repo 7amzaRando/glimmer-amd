@@ -1438,6 +1438,19 @@ static vk_fa_tuning_params get_fa_tuning_params_scalar(const vk_device& device, 
     // row_split>1 only applies to prefill shapes). Guards: shader needs
     // workgroup_size % (d_split*row_split) == 0, block_rows % row_split == 0,
     // and shared memory support; revert on failure.
+    // glimmer-amd: RDNA3/4 scalar FA d_split default 4. Measured RX 7600 XT
+    // depth32k tg64: 17.69/17.70 (d_split4) vs 17.63 baseline, combo with
+    // IQ3 TPB16 17.97. Env knob below overrides.
+    if (device->vendor_id == VK_VENDOR_ID_AMD &&
+        (device->architecture == AMD_RDNA3 || device->architecture == AMD_RDNA4) &&
+        4 <= result.subgroup_size && 4 <= D_lsb / 4 &&
+        result.workgroup_size % (4 * result.row_split) == 0) {
+        const uint32_t saved = result.d_split;
+        result.d_split = 4;
+        if (!ggml_vk_flash_attn_scalar_shmem_support(device, result, hsk, hsv, f32acc, k_type, v_type)) {
+            result.d_split = saved;
+        }
+    }
     if (const char * env = getenv("GGML_VK_FA_D_SPLIT")) {
         const uint32_t v = (uint32_t) atoi(env);
         if ((v == 1 || v == 2 || v == 4 || v == 8 || v == 16) &&
