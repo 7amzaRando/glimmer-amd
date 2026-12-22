@@ -257,3 +257,37 @@ Round 4 knobs (env-gated, defaults unchanged):
   is unknown; measure before fusion work:
   `$env:GGML_VK_PERF_LOGGER=1; .\llama-bench.exe -m <IQ3_M> -ngl 99 -fa 1 -p 512 -n 1 -r 1`
   and report top ops. Matmul tile forcing already proved selector-optimal.
+
+Round 4 results (RX 7600 XT, IQ3_M, browser closed):
+- IQ3_TPB=16: tg128 19.38 vs 18.87 baseline, pp512 388.85. FLIPPED RDNA
+  default. TPB=4 tg 13.28 dead, TPB=32 tg 18.86 dead (16 is peak).
+- FA_D_SPLIT=4: depth32k tg64 17.69/17.70 vs 17.63 baseline, combo with
+  TPB16 17.97. FLIPPED RDNA default. D_SPLIT=8/16 worse.
+- FA_WG_SIZE=64 confirmed depth131072 16.05 vs 15.88. FLIPPED RDNA default.
+- Server 256K context fits: 13,248MB server, ~15.1GB total. Decode 17.36.
+- Perf logger decode ~57ms/token: iq3_s mat-vec ~38.6ms, q6_K head
+  3.95ms, q4_K ~5ms, FA 0.79ms. Prefill MMQ iq3_s ~1.0s of 1.3s.
+
+Round 5 knobs (env-gated, defaults unchanged):
+- `GGML_VK_Q6K_ROWS=1|2|4`, `GGML_VK_Q4K_ROWS=1|2|4`: per-quant K-quant
+  mat-vec rows/workgroup (default = rm_kq = 2). Q4_K/Q6_K shaders hardcode
+  16 threads/superblock decomposition, so a TPB variant is not clean;
+  rows isolates the q6_K output head from other K-quants (KQ_ROWS moved
+  all together and was neutral).
+- `GGML_VK_MMVQ_Q6=1`: allow q6_k int8 MMVQ path on AMD (upstream
+  Intel-only, alignment concern). NOTE: q8_1 activation quantization is a
+  small numeric change, unlike scheduling knobs; check output sanity.
+- Prefill: no new code. MMQ tile forcing already dead (round 2), GLU is
+  ~24ms of 1.3s prefill (negligible). Bench upstream
+  `GGML_VK_FORCE_STREAM_K=1` / `GGML_VK_DISABLE_STREAM_K=1` for pp512.
+
+Round 5 bench (fast protocol, browser closed; B = llama-bench IQ3_M
+-ngl 99 -fa 1):
+  B -p 512 -n 128                                  # baseline tg ~19.38
+  $env:GGML_VK_Q6K_ROWS=1; B -p 512 -n 128; Remove-Item Env:GGML_VK_Q6K_ROWS
+  $env:GGML_VK_Q6K_ROWS=4; B -p 512 -n 128; Remove-Item Env:GGML_VK_Q6K_ROWS
+  $env:GGML_VK_Q4K_ROWS=1; B -p 512 -n 128; Remove-Item Env:GGML_VK_Q4K_ROWS
+  $env:GGML_VK_MMVQ_Q6=1;  B -p 512 -n 128; Remove-Item Env:GGML_VK_MMVQ_Q6
+  $env:GGML_VK_FORCE_STREAM_K=1; B -p 512 -n 128; Remove-Item Env:GGML_VK_FORCE_STREAM_K
+  B -p 0 -n 64 -d 32768 -r 1 --no-warmup -ctk q4_1 -ctv q4_1  # depth ~17.97
+Keep: tg +>0.15 repeatable, pp +>1%. MMVQ_Q6 also needs output sanity.

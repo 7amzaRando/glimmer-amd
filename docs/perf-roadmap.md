@@ -1,8 +1,8 @@
 # glimmer-amd performance roadmap (rounds 3-6)
 
 Target: Muse Glimmer 1.5 30B IQ3_M, RX 7600 XT 16GB, Vulkan, 128K, zero offload.
-Measured: tg128 18.74-18.95, pp512 380-388, tg@131072 15.76 (rows=1), server
-16.8 decode / 149 prefill, VRAM 14,412MB. Plain-decode ceiling ~24 tok/s
+Measured: tg128 19.38, pp512 ~388, depth32k tg64 17.97 combo, tg@131072
+16.05, server 256K fits (13,248MB server, ~15.1GB total), decode 17.36. Plain-decode ceiling ~24 tok/s
 (288 GB/s / 11.93 GiB). Rounds 2/3 benched: all knobs dead (KQ/STDQ rows neutral-worse, FA block
 cols identical, matmul tiles pp 292/160, MMVQ large WG tg 17.13, FA scalar/
 wg256/shmem dead) except FA_WG_SIZE=64 depth 15.88 vs 15.76 (+0.8% single
@@ -21,7 +21,12 @@ depth: `B -p 0 -d 131072 -r 1 --progress -ctk q4_1 -ctv q4_1` (slow, ~6min prefi
 | `GGML_VK_FA_SHMEM_STAGING=1` | K/V shmem staging is NVIDIA-only by default; RDNA3 LDS may hide q4_1 KV dequant latency at depth. Shmem-support guarded. | same ~1448 | depth | tg@depth +>0.1, no pp loss |
 | `GGML_VK_FA_FORCE_SCALAR=1` | Prefill FA uses coopmat1; with q4_1 KV the dequant staging may make scalar (wave32/row_split path) faster on RDNA3 proprietary driver. | get_fa_tuning_params ~1595 | `B` (pp) + pp@depth | pp +>1% |
 
-## Round 4 - implemented, awaiting bench
+## Round 4 - benched, TPB16 + D_SPLIT4 + FA WG64 flipped RDNA defaults
+
+Results: TPB16 tg 19.38 vs 18.87 (TPB4 13.28, TPB32 18.86 dead);
+D_SPLIT4 depth32k 17.69/17.70 vs 17.63, combo 17.97; FA WG64 depth131072
+16.05 vs 15.88 confirmed. All flipped. Browser-off baseline depth32k
+17.63 vs 16.74 browser-on: close browser for confirms.
 
 1. **IQ3_S TPB variant**: `mul_mat_vec_iq3_s.comp:12` TPB=8 (NUM_COLS<=4).
    Add TPB as specialization constant or second shader build (TPB=4/16),
@@ -42,7 +47,16 @@ depth: `B -p 0 -d 131072 -r 1 --progress -ctk q4_1 -ctv q4_1` (slow, ~6min prefi
    (GGML_VK_PERF_LOGGER on card). Only then tile/dequant fusion work.
    Effort: high, evidence-gated.
 
-## Round 5 - system / latency (opencode feel, not bench tok/s)
+## Round 5 - K-quant rows / q6 MMVQ knobs implemented, awaiting bench
+
+Q4_K/Q6_K shaders hardcode 16 threads/superblock; TPB variant not clean.
+Knobs: GGML_VK_Q6K_ROWS / GGML_VK_Q4K_ROWS=1|2|4 (default rm_kq=2),
+GGML_VK_MMVQ_Q6=1 (int8 q6_k head, small numeric change - sanity check).
+Prefill: no code; bench upstream GGML_VK_FORCE_STREAM_K=1 (MMQ tile dead
+round 2, GLU ~24ms/1.3s negligible). Bench commands in README-FORK.md
+round 5 section. Fast protocol: pp512/tg128, depth32k tg64 --no-warmup.
+
+## Round 5b - system / latency (opencode feel, not bench tok/s)
 
 1. **KV precision sweep** (no code): `-ctk/-ctv q4_0` vs q4_1 vs q8_0 global,
    SWA q8_0 vs q4_1. Speed: depth bench each; quality: perplexity or fixed
