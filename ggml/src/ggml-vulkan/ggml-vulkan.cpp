@@ -4007,7 +4007,9 @@ void ggml_vk_load_shaders(vk_device& device, vk_pipeline requested) {
     // Upstream 8 (NUM_COLS<=4) / 16; rows=1 win suggests less work per
     // workgroup helps, TPB=4 doubles units/invocation, TPB=16 halves them.
     // Passed as specialization constant_id 4; 0 = upstream default.
-    uint32_t iq3_tpb = 0;
+    // glimmer-amd: RDNA3/4 IQ3_S TPB default 16. Measured RX 7600 XT
+    // IQ3_M: tg128 19.38 (TPB16) vs 18.87 (upstream) vs 13.28 (TPB4).
+    uint32_t iq3_tpb = is_rdna3_or_4 ? 16 : 0;
     if (const char * env = getenv("GGML_VK_IQ3_TPB")) {
         const uint32_t v = (uint32_t) atoi(env);
         if (v == 4 || v == 8 || v == 16 || v == 32) {
